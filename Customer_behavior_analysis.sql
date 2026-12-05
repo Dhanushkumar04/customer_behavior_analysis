@@ -81,3 +81,182 @@ SELECT
 FROM customer
 GROUP BY age_group
 ORDER BY total_revenue desc;
+
+--Top 3 products within each category
+EXPLAIN (ANALYZE, BUFFERS, VERBOSE)
+WITH item_counts AS (
+    SELECT
+        category,
+        item_purchased,
+        COUNT(customer_id) AS total_orders,
+        ROW_NUMBER() OVER (
+            PARTITION BY category
+            ORDER BY COUNT(customer_id) DESC
+        ) AS item_rank
+    FROM customer
+    GROUP BY category, item_purchased
+)
+SELECT
+    item_rank,
+    category,
+    item_purchased,
+    total_orders
+FROM item_counts
+WHERE item_rank <= 3;
+
+--Products with the highest discount percentage
+
+EXPLAIN (ANALYZE, BUFFERS, VERBOSE)
+SELECT
+    item_purchased,
+    ROUND(
+        100.0 * SUM(
+            CASE
+                WHEN discount_applied = 'Yes' THEN 1
+                ELSE 0
+            END
+        ) / COUNT(*),
+        2
+    ) AS discount_rate
+FROM customer
+GROUP BY item_purchased
+ORDER BY discount_rate DESC
+LIMIT 5;
+
+--Index A – Category and product
+CREATE INDEX idx_customer_category_product
+ON customer (category, item_purchased)
+INCLUDE (customer_id);
+
+--Index B – Product and discount
+CREATE INDEX idx_customer_product_discount
+ON customer (item_purchased, discount_applied);
+
+ANALYZE customer;
+
+--Materialized view for product-level aggregates
+CREATE MATERIALIZED VIEW mv_category_product_analysis AS
+SELECT
+    category,
+    item_purchased,
+
+    COUNT(customer_id) AS total_orders,
+
+    COUNT(*) FILTER (
+        WHERE discount_applied = 'Yes'
+    ) AS discounted_orders,
+
+    ROUND(
+        100.0 * COUNT(*) FILTER (
+            WHERE discount_applied = 'Yes'
+        ) / NULLIF(COUNT(*), 0),
+        2
+    ) AS discount_rate,
+
+    ROUND(
+        AVG(purchase_amount)::numeric,
+        2
+    ) AS avg_purchase_amount,
+
+    SUM(purchase_amount) AS total_revenue
+
+FROM customer
+GROUP BY category, item_purchased;
+
+--Add an index to the materialized view
+CREATE INDEX idx_mv_category_product_ranking
+ON mv_category_product_analysis (
+    category,
+    total_orders DESC,
+    item_purchased
+);
+
+ANALYZE customer;
+
+-- Query A: Top 3 products within each category (After Indexing)
+EXPLAIN (ANALYZE, BUFFERS, VERBOSE)
+WITH item_counts AS (
+    SELECT
+        category,
+        item_purchased,
+        COUNT(customer_id) AS total_orders,
+        ROW_NUMBER() OVER (
+            PARTITION BY category
+            ORDER BY COUNT(customer_id) DESC
+        ) AS item_rank
+    FROM customer
+    GROUP BY category, item_purchased
+)
+SELECT
+    item_rank,
+    category,
+    item_purchased,
+    total_orders
+FROM item_counts
+WHERE item_rank <= 3;
+
+-- Query B: Discount percentage analysis (After Indexing)
+EXPLAIN (ANALYZE, BUFFERS, VERBOSE)
+SELECT
+    item_purchased,
+    ROUND(
+        100.0 * SUM(
+            CASE
+                WHEN discount_applied = 'Yes' THEN 1
+                ELSE 0
+            END
+        ) / COUNT(*),
+        2
+    ) AS discount_rate
+FROM customer
+GROUP BY item_purchased
+ORDER BY discount_rate DESC
+LIMIT 5;
+
+-- Top 5 products by overall discount percentage
+SELECT
+    item_purchased,
+    ROUND(
+        100.0 * SUM(discounted_orders) /
+        NULLIF(SUM(total_orders), 0),
+        2
+    ) AS overall_discount_rate
+FROM mv_category_product_analysis
+GROUP BY item_purchased
+ORDER BY overall_discount_rate DESC
+LIMIT 5;
+
+--Test
+EXPLAIN (ANALYZE, BUFFERS, VERBOSE)
+WITH ranked_products AS (
+    SELECT
+        category,
+        item_purchased,
+        total_orders,
+        ROW_NUMBER() OVER (
+            PARTITION BY category
+            ORDER BY total_orders DESC, item_purchased
+        ) AS product_rank
+    FROM mv_category_product_analysis
+)
+SELECT *
+FROM ranked_products
+WHERE product_rank <= 3;
+
+-- Refresh materialized view
+
+REFRESH MATERIALIZED VIEW mv_category_product_analysis;
+
+-- Check indexes on customer table
+SELECT
+    indexname,
+    indexdef
+FROM pg_indexes
+WHERE tablename = 'customer';
+
+-- Check indexes on materialized view
+SELECT
+    indexname,
+    indexdef
+FROM pg_indexes
+WHERE tablename = 'mv_category_product_analysis';
