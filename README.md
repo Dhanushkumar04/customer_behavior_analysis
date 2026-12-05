@@ -2,7 +2,9 @@
 
 ## Project Overview
 
-This project focuses on analyzing customer shopping behavior to identify purchasing patterns, customer preferences, sales trends, and business opportunities. The analysis involves data preparation and Exploratory Data Analysis (EDA) using Python, business-oriented SQL analysis using PostgreSQL, and interactive dashboard development using Power BI.
+This project focuses on analyzing customer shopping behavior to identify purchasing patterns, customer preferences, sales trends, and business opportunities.
+
+The project follows an end-to-end data analytics workflow involving data cleaning and Exploratory Data Analysis (EDA) using Python, business-oriented SQL analysis and performance evaluation using PostgreSQL, and interactive dashboard development using Power BI.
 
 The objective is to transform raw customer transaction data into meaningful insights that can support data-driven business decisions.
 
@@ -14,11 +16,13 @@ The objective is to transform raw customer transaction data into meaningful insi
 
 ### Key Dataset Features
 
-- **Customer Information:** Age, Gender, Location, Subscription Status
-- **Purchase Details:** Item Purchased, Category, Purchase Amount, Season, Size, Color
-- **Shopping Behavior:** Discount Applied, Promo Code Used, Previous Purchases, Frequency of Purchases
-- **Customer Feedback:** Review Rating
-- **Delivery Information:** Shipping Type
+| Category | Features |
+|---|---|
+| Customer Information | Age, Gender, Location, Subscription Status |
+| Purchase Details | Item Purchased, Category, Purchase Amount, Season, Size, Color |
+| Shopping Behavior | Discount Applied, Promo Code Used, Previous Purchases, Frequency of Purchases |
+| Customer Feedback | Review Rating |
+| Delivery Information | Shipping Type |
 
 ## Tools & Technologies
 
@@ -30,12 +34,12 @@ The objective is to transform raw customer transaction data into meaningful insi
 | NumPy | Numerical operations |
 | Matplotlib & Seaborn | Data visualization |
 | PostgreSQL | Database management and SQL analysis |
-| SQL | Business query execution and insight extraction |
+| SQL | Business query execution and performance optimization |
 | Power BI | Interactive dashboard development |
 
 ---
 
-## 1. Jupyter Notebook – Python & Exploratory Data Analysis
+# 1. Python – Data Cleaning & Exploratory Data Analysis
 
 Python was used to load, inspect, clean, transform, and explore the customer shopping dataset.
 
@@ -44,7 +48,7 @@ Python was used to load, inspect, clean, transform, and explore the customer sho
 - Imported the dataset into Jupyter Notebook using Pandas.
 - Examined the dataset structure using `df.info()` and `df.describe()`.
 - Identified and handled missing values.
-- Filled 37 missing values in the Review Rating column using the median rating for the corresponding product category.
+- Filled 37 missing values in the `review_rating` column using the median rating for the corresponding product category.
 - Renamed columns using the snake_case naming convention.
 - Created an `age_group` column by categorizing customers based on age.
 - Created a `purchase_frequency_days` column from purchase frequency information.
@@ -63,11 +67,11 @@ import seaborn as sns
 
 ### Outcome
 
-A cleaned and structured dataset ready for database integration and further business analysis.
+Prepared a cleaned and structured dataset for PostgreSQL integration and further business analysis.
 
 ---
 
-## 2. PostgreSQL – Database Management & SQL Analysis
+# 2. PostgreSQL – Database Management & SQL Business Analysis
 
 PostgreSQL was used to store the cleaned dataset and perform SQL queries to answer business-related questions.
 
@@ -88,7 +92,7 @@ PostgreSQL was used to store the cleaned dataset and perform SQL queries to answ
 6. **Discount-Dependent Products:** Identified five products with the highest percentage of discounted purchases.
 7. **Customer Segmentation:** Classified customers into New, Returning, and Loyal segments based on purchase history.
 8. **Top Products by Category:** Identified the top three most-purchased products within each category.
-9. **Repeat Customer Analysis:** Analyzed customers with more than five previous purchases and their subscription likelihood.
+9. **Repeat Customer Analysis:** Analyzed customers with more than five previous purchases and their subscription status.
 10. **Revenue by Age Group:** Evaluated revenue contribution across different customer age groups.
 
 ### SQL Concepts Applied
@@ -104,13 +108,143 @@ PostgreSQL was used to store the cleaned dataset and perform SQL queries to answ
 - RANK(), DENSE_RANK(), and ROW_NUMBER()
 - Conditional Aggregation
 
+---
+
+# 3. PostgreSQL – SQL Performance Optimization
+
+Beyond business analysis, PostgreSQL performance evaluation techniques were explored to understand query execution behavior and database optimization.
+
+### A. Query Execution Plan Analysis
+
+Used PostgreSQL `EXPLAIN ANALYZE` with additional execution statistics to evaluate analytical queries.
+
+```sql
+EXPLAIN (ANALYZE, BUFFERS, VERBOSE)
+SELECT
+    item_purchased,
+    ROUND(
+        100.0 * SUM(
+            CASE
+                WHEN discount_applied = 'Yes' THEN 1
+                ELSE 0
+            END
+        ) / COUNT(*),
+        2
+    ) AS discount_rate
+FROM customer
+GROUP BY item_purchased
+ORDER BY discount_rate DESC
+LIMIT 5;
+```
+
+**Analysis included:**
+- Query planning and execution time.
+- Sequential Scan and Index Scan operations.
+- Sorting and aggregation operations.
+- Actual rows processed.
+- Shared buffer hits and reads.
+
+Execution plans were evaluated before and after index creation to understand PostgreSQL's query-planning decisions.
+
+### B. Indexing Strategies
+
+Implemented and evaluated composite indexes for frequently analyzed product and category combinations.
+
+**Customer table indexes:**
+
+```sql
+CREATE INDEX idx_customer_category_product
+ON customer (category, item_purchased)
+INCLUDE (customer_id);
+```
+
+```sql
+CREATE INDEX idx_customer_product_discount
+ON customer (item_purchased, discount_applied);
+```
+
+Updated PostgreSQL table statistics using:
+
+```sql
+ANALYZE customer;
+```
+
+### C. Materialized Views
+
+Created a materialized view to store pre-aggregated product-level metrics, reducing the need to repeatedly calculate the same aggregations from the original customer table.
+
+```sql
+CREATE MATERIALIZED VIEW mv_category_product_analysis AS
+SELECT
+    category,
+    item_purchased,
+    COUNT(customer_id) AS total_orders,
+
+    COUNT(*) FILTER (
+        WHERE discount_applied = 'Yes'
+    ) AS discounted_orders,
+
+    ROUND(
+        100.0 * COUNT(*) FILTER (
+            WHERE discount_applied = 'Yes'
+        ) / NULLIF(COUNT(*), 0),
+        2
+    ) AS discount_rate,
+
+    ROUND(
+        AVG(purchase_amount)::numeric,
+        2
+    ) AS avg_purchase_amount,
+
+    SUM(purchase_amount) AS total_revenue
+
+FROM customer
+GROUP BY category, item_purchased;
+```
+
+Created an index on the materialized view:
+
+```sql
+CREATE INDEX idx_mv_category_product_ranking
+ON mv_category_product_analysis (
+    category,
+    total_orders DESC,
+    item_purchased
+);
+```
+
+### D. Optimized Analytical Queries
+
+Used the materialized view to simplify repeated analytical queries, including:
+
+- Ranking the top three products within each category.
+- Identifying products with the highest overall discount percentage.
+- Analyzing product purchase counts and revenue.
+- Evaluating pre-aggregated product performance.
+
+Materialized view data can be refreshed when the underlying customer data changes:
+
+```sql
+REFRESH MATERIALIZED VIEW mv_category_product_analysis;
+```
+
+### Performance Evaluation Focus
+
+- Evaluating execution plans before and after indexing.
+- Examining PostgreSQL scan methods and buffer usage.
+- Understanding composite indexing strategies.
+- Exploring pre-aggregation using materialized views.
+- Comparing query execution behavior.
+
+**Note:** Index effectiveness depends on data volume, query structure, and PostgreSQL's query planner decisions. Performance improvements are evaluated using actual execution-plan measurements rather than assumed.
+
 ### Outcome
 
-Extracted business-oriented insights from customer transaction data using PostgreSQL.
+Gained practical experience in PostgreSQL execution-plan analysis, indexing strategies, materialized views, and SQL performance evaluation.
 
 ---
 
-## 3. Power BI – Interactive Dashboard Development
+# 4. Power BI – Interactive Dashboard Development
 
 Power BI was used to develop an interactive dashboard to present the analysis and make business insights easier to understand.
 
@@ -139,7 +273,7 @@ Developed an interactive Power BI dashboard to communicate analytical findings a
 
 ---
 
-## Project Workflow
+# Project Workflow
 
 ```text
 Raw Customer Dataset
@@ -160,7 +294,13 @@ Exploratory Data Analysis
 PostgreSQL Database
         |
         v
-SQL Queries & Business Analysis
+SQL Business Analysis
+        |
+        v
+Query Execution Plan Analysis
+        |
+        v
+Indexing & Materialized Views
         |
         v
 Power BI
@@ -172,7 +312,9 @@ Interactive Dashboard
 Business Insights & Recommendations
 ```
 
-## Business Recommendations
+---
+
+# Business Recommendations
 
 Based on the analytical approach, the project focuses on the following business opportunities:
 
@@ -180,9 +322,11 @@ Based on the analytical approach, the project focuses on the following business 
 - **Improve Customer Loyalty:** Develop loyalty programs to encourage repeat purchases and strengthen customer retention.
 - **Optimize Discount Strategies:** Evaluate discount performance to balance sales growth and profit margins.
 - **Improve Product Positioning:** Highlight highly rated and frequently purchased products.
-- **Targeted Marketing:** Focus marketing campaigns on high-revenue customer age groups and relevant shipping preferences.
+- **Targeted Marketing:** Focus marketing campaigns on high-revenue customer age groups and relevant shopping preferences.
 
-## Skills Demonstrated
+---
+
+# Skills Demonstrated
 
 - Python Programming
 - Data Cleaning and Preprocessing
@@ -190,21 +334,30 @@ Based on the analytical approach, the project focuses on the following business 
 - Data Manipulation using Pandas and NumPy
 - Data Visualization
 - PostgreSQL Database Management
-- SQL Query Writing and Optimization
-- Business Data Analysis
+- SQL Query Writing
+- Common Table Expressions and Window Functions
+- SQL Performance Evaluation
+- Query Execution Plan Analysis
+- Indexing Strategies
+- Materialized Views
 - Power BI Dashboard Development
+- Business Data Analysis
 - Data-Driven Decision Making
 
-## Conclusion
+---
 
-This project demonstrates an end-to-end data analytics workflow using Python, PostgreSQL, and Power BI. It provided practical experience in transforming raw customer data into structured information, performing SQL-based business analysis, and presenting findings through interactive visualizations.
+# Conclusion
 
-The project strengthened my understanding of how data analytics tools can be used together to solve business problems and support informed decision-making.
+This project demonstrates an end-to-end data analytics workflow using Python, PostgreSQL, and Power BI.
+
+It provided practical experience in transforming raw customer data into structured information, performing SQL-based business analysis, evaluating query execution plans, exploring indexing strategies, creating materialized views, and presenting findings through interactive visualizations.
+
+The project strengthened my understanding of how data analytics and database technologies can be used together to solve business problems, evaluate query performance, and support informed decision-making.
 
 ---
 
 **Project Category:** Data Analytics
 
-**Tools:** Python | Jupyter Notebook | PostgreSQL | SQL | Power BI
+**Tools:** Python | Jupyter Notebook | Pandas | NumPy | Matplotlib | Seaborn | PostgreSQL | SQL | Power BI
 
 **Author:** Dhanush Kumar
